@@ -118,6 +118,12 @@ impl FileSystemRegistryStorage {
     fn pending_publish_path(&self) -> PathBuf {
         self.base_dir.join(PENDING_PUBLISH_FILE)
     }
+
+    fn package_pending_publish_path(&self, package: &PackageName) -> PathBuf {
+        // Create a safe filename from the package name
+        let safe_name = package.to_string().replace(':', "_").replace('/', "_");
+        self.base_dir.join(format!("pending-publish-{}.json", safe_name))
+    }
 }
 
 #[async_trait]
@@ -231,6 +237,20 @@ impl RegistryStorage for FileSystemRegistryStorage {
 
     async fn store_publish(&self, info: Option<&PublishInfo>) -> Result<()> {
         let path = self.pending_publish_path();
+        match info {
+            Some(info) => store(&path, info).await,
+            None => delete(&path).await,
+        }
+    }
+
+    async fn load_package_publish(&self, package: &PackageName) -> Result<Option<PublishInfo>> {
+        Ok(load(&self.package_pending_publish_path(package))
+            .await?
+            .unwrap_or_default())
+    }
+
+    async fn store_package_publish(&self, package: &PackageName, info: Option<&PublishInfo>) -> Result<()> {
+        let path = self.package_pending_publish_path(package);
         match info {
             Some(info) => store(&path, info).await,
             None => delete(&path).await,

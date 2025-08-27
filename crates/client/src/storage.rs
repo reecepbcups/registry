@@ -130,6 +130,16 @@ pub trait RegistryStorage: Send + Sync {
     ///
     /// If the info is `None`, the any existing publish information is deleted.
     async fn store_publish(&self, info: Option<&PublishInfo>) -> Result<()>;
+
+    /// Loads information about a pending publish operation for a specific package.
+    ///
+    /// Returns `Ok(None)` if the information is not present.
+    async fn load_package_publish(&self, package: &PackageName) -> Result<Option<PublishInfo>>;
+
+    /// Stores information about a pending publish operation for a specific package.
+    ///
+    /// If the info is `None`, any existing publish information for the package is deleted.
+    async fn store_package_publish(&self, package: &PackageName, info: Option<&PublishInfo>) -> Result<()>;
 }
 
 /// Trait for content storage implementations.

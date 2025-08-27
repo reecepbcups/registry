@@ -23,9 +23,9 @@ use warg_protocol::{
 
 const DEFAULT_WAIT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Used to enqueue a publish entry if there is a pending publish.
+/// Used to enqueue a publish entry if there is a pending publish for the specific package.
 /// Returns `Ok(None)` if the entry was enqueued or `Ok(Some(entry))` if there
-/// was no pending publish.
+/// was no pending publish for this package.
 async fn enqueue<'a, T>(
     client: &'a FileSystemClient,
     name: &PackageName,
@@ -34,15 +34,9 @@ async fn enqueue<'a, T>(
 where
     T: Future<Output = Result<PublishEntry>> + 'a,
 {
-    match client.registry().load_publish().await? {
+    match client.registry().load_package_publish(name).await? {
         Some(mut info) => {
-            if &info.name != name {
-                bail!(
-                    "there is already publish in progress for package `{name}`",
-                    name = info.name
-                );
-            }
-
+            // Package-specific publish is already in progress
             let entry = entry(client).await?;
 
             if matches!(entry, PublishEntry::Init) && info.initializing() {
@@ -50,7 +44,7 @@ where
             }
 
             info.entries.push(entry);
-            client.registry().store_publish(Some(&info)).await?;
+            client.registry().store_package_publish(name, Some(&info)).await?;
             Ok(None)
         }
         None => Ok(Some(entry(client).await?)),
@@ -522,10 +516,10 @@ impl PublishStartCommand {
         let config = self.common.read_config()?;
         let client = self.common.create_client(&config).await?;
 
-        match client.registry().load_publish().await? {
-            Some(info) => bail!("a publish is already in progress for package `{name}`; use `publish abort` to abort the current publish", name = info.name),
+        match client.registry().load_package_publish(&self.name).await? {
+            Some(_) => bail!("a publish is already in progress for package `{name}`; use `publish abort` to abort the current publish", name = self.name),
             None => {
-                client.registry().store_publish(Some(&PublishInfo {
+                client.registry().store_package_publish(&self.name, Some(&PublishInfo {
                     name: self.name.clone(),
                     head: None,
                     entries: Default::default(),
@@ -548,6 +542,9 @@ pub struct PublishListCommand {
     /// The common command options.
     #[clap(flatten)]
     pub common: CommonOptions,
+    /// The package name being listed.
+    #[clap(value_name = "PACKAGE")]
+    pub name: PackageName,
 }
 
 impl PublishListCommand {
@@ -556,7 +553,7 @@ impl PublishListCommand {
         let config = self.common.read_config()?;
         let client = self.common.create_client(&config).await?;
 
-        match client.registry().load_publish().await? {
+        match client.registry().load_package_publish(&self.name).await? {
             Some(info) => {
                 println!(
                     "publishing package `{name}` with {count} record(s) to publish\n",
@@ -604,6 +601,9 @@ pub struct PublishAbortCommand {
     /// The common command options.
     #[clap(flatten)]
     pub common: CommonOptions,
+    /// The package name being aborted.
+    #[clap(value_name = "PACKAGE")]
+    pub name: PackageName,
 }
 
 impl PublishAbortCommand {
@@ -612,15 +612,15 @@ impl PublishAbortCommand {
         let config = self.common.read_config()?;
         let client = self.common.create_client(&config).await?;
 
-        match client.registry().load_publish().await? {
-            Some(info) => {
-                client.registry().store_publish(None).await?;
+        match client.registry().load_package_publish(&self.name).await? {
+            Some(_) => {
+                client.registry().store_package_publish(&self.name, None).await?;
                 println!(
                     "aborted the pending publish for package `{name}`",
-                    name = info.name
+                    name = self.name
                 );
             }
-            None => bail!("no pending publish to abort"),
+            None => bail!("no pending publish to abort for package `{name}`", name = self.name),
         }
 
         Ok(())
@@ -633,6 +633,9 @@ pub struct PublishSubmitCommand {
     /// The common command options.
     #[clap(flatten)]
     pub common: CommonOptions,
+    /// The package name being submitted.
+    #[clap(value_name = "PACKAGE")]
+    pub name: PackageName,
     /// Whether to wait for the publish to complete.
     #[clap(long)]
     pub no_wait: bool,
@@ -644,7 +647,7 @@ impl PublishSubmitCommand {
         let config = self.common.read_config()?;
         let client = self.common.create_client(&config).await?;
 
-        match client.registry().load_publish().await? {
+        match client.registry().load_package_publish(&self.name).await? {
             Some(info) => {
                 println!(
                     "submitting publish for package `{name}`...",
@@ -654,7 +657,7 @@ impl PublishSubmitCommand {
                 let signing_key = self.common.signing_key(None).await?;
                 let record_id = client.publish_with_info(&signing_key, info.clone()).await?;
 
-                client.registry().store_publish(None).await?;
+                client.registry().store_package_publish(&self.name, None).await?;
 
                 if self.no_wait {
                     println!("submitted record `{record_id}` for publishing");
@@ -693,7 +696,7 @@ impl PublishSubmitCommand {
                     }
                 }
             }
-            None => bail!("no pending publish to submit"),
+            None => bail!("no pending publish to submit for package `{name}`", name = self.name),
         }
 
         Ok(())
